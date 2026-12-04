@@ -1338,6 +1338,23 @@ function buildOrderText(contact){
   return txt;
 }
 
+// Keep a copy of every order: the mailto only reaches us if the guest presses Send in
+// their email app, and some never do (Dave Greeley, Nov 2026). The owner reads these in
+// CTB Studio → Solicitudes. Fire-and-forget: it never blocks or breaks the email step.
+const LEADS_ENDPOINT = 'https://ctb-leads.huizahesanjose.workers.dev/v1/leads';
+function keepLeadCopy(contact, message){
+  try{
+    const body = JSON.stringify({
+      form: 'groceries', channel: 'email', message, page: location.href,
+      name: contact.name, phone: contact.phone, email: contact.email,
+      date: [contact.date, contact.time].filter(Boolean).join(' ')
+    });
+    const blob = new Blob([body], {type: 'text/plain;charset=UTF-8'});
+    if(navigator.sendBeacon && navigator.sendBeacon(LEADS_ENDPOINT, blob)) return;
+    fetch(LEADS_ENDPOINT, {method:'POST', body, keepalive:true, headers:{'content-type':'text/plain;charset=UTF-8'}}).catch(()=>{});
+  }catch(e){}
+}
+
 function submitOrder(){
   const lines = getCartLines();
   if(lines.length === 0){
@@ -1352,6 +1369,7 @@ function submitOrder(){
   const body = buildOrderText(contact);
   const subject = `New Groceries Order — ${contact.name}`;
   const mailto = `mailto:${BUSINESS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  keepLeadCopy(contact, body);
   window.location.href = mailto;
 
   document.getElementById('thanksName').textContent = contact.name;
