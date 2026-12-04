@@ -516,8 +516,9 @@
         </div>
       </div>
 
-      <button class="submit-btn" id="submitBtn">Send order &amp; request payment</button>
-      <div class="hint">When you send this, your email app opens with the summary addressed to our team. As soon as we receive it, we'll email you a secure Stripe payment link for the amount shown above. If you chose the deposit option, the remainder is paid in cash at the time of delivery, tax-free.</div>
+      <button class="submit-btn" id="submitBtn">Send order on WhatsApp</button>
+      <div class="hint"><a href="#" id="emailInstead">Prefer email? Send it by email instead</a></div>
+      <div class="hint">Your order reaches our team the moment you press this — WhatsApp opens with it written out so you can confirm. As soon as we have it, we'll email you a secure Stripe payment link for the amount shown above. If you chose the deposit option, the remainder is paid in cash at the time of delivery, tax-free.</div>
     </div>
   </aside>
 </div>
@@ -737,7 +738,8 @@
       </div>
     </div>
 
-    <button class="submit-btn" id="modalSubmitBtn">Send order &amp; request payment</button>
+    <button class="submit-btn" id="modalSubmitBtn">Send order on WhatsApp</button>
+    <div class="hint"><a href="#" id="emailInsteadModal">Prefer email? Send it by email instead</a></div>
     <button class="modal-close" id="modalCloseBtn">Close</button>
   </div>
 </div>
@@ -745,7 +747,8 @@
 <div class="modal-overlay" id="thanksModal">
   <div class="modal">
     <h3 class="serif">Thank you, <span id="thanksName">traveler</span> 🌴</h3>
-    <p>Your request is ready to send — check your email app and confirm sending. As soon as we receive it, we'll email you a secure Stripe payment link for <strong id="thanksAmount">$0.00</strong>.</p>
+    <p>We have your order. <span id="thanksHow">WhatsApp should be open with your order written out — press Send there to confirm.</span></p>
+    <p>We'll email you a secure Stripe payment link for <strong id="thanksAmount">$0.00</strong>.</p>
     <p>In the meantime, would you like to book anything else for your stay in Cabo?</p>
     <div class="services-links">
       <a href="https://privatechef.privatechefloscabos.com/">Private Chef</a>
@@ -792,6 +795,7 @@ function holidaySurcharge(serviceSubtotal, iso){
   return isHolidayDate(iso) ? Math.round(serviceSubtotal * HOLIDAY.rate * 100) / 100 : 0;
 }
 const BUSINESS_EMAIL = "cabotravelexperiences@privatechefloscabos.com";
+const WHATSAPP_NUMBER = "526241198107";
 
 // Tiered delivery fees based on purchase amount (items subtotal) and zone.
 // #feeTableBody is re-drawn from this on load; the FAQ answer "How much does grocery
@@ -1342,10 +1346,10 @@ function buildOrderText(contact){
 // their email app, and some never do (Dave Greeley, Nov 2026). The owner reads these in
 // CTB Studio → Solicitudes. Fire-and-forget: it never blocks or breaks the email step.
 const LEADS_ENDPOINT = 'https://ctb-leads.huizahesanjose.workers.dev/v1/leads';
-function keepLeadCopy(contact, message){
+function keepLeadCopy(contact, message, channel){
   try{
     const body = JSON.stringify({
-      form: 'groceries', channel: 'email', message, page: location.href,
+      form: 'groceries', channel: channel || 'email', message, page: location.href,
       name: contact.name, phone: contact.phone, email: contact.email,
       date: [contact.date, contact.time].filter(Boolean).join(' ')
     });
@@ -1355,7 +1359,71 @@ function keepLeadCopy(contact, message){
   }catch(e){}
 }
 
-function submitOrder(){
+// WhatsApp carries a long list far better than a mailto: does, but a URL still has a
+// practical ceiling. Past this one we send the SAME order with the per-item prices and
+// the category headings stripped — every item and quantity still travels, and the
+// totals block is untouched. Nothing is summarised away.
+const WA_URL_LIMIT = 4000;
+
+/** The order with one short line per item: `2 x Corn tortillas`. */
+function buildCompactOrderText(contact){
+  const {lines, itemsTotal, fee, holiday, orderTotal, tax, dueNow, dueLater} = computeTotals();
+  let txt = "NEW GROCERIES ORDER — Cabo Travel Boutique\n\n";
+  txt += `Customer: ${contact.name}\n`;
+  txt += `Phone / WhatsApp: ${contact.phone}\n`;
+  txt += `Email: ${contact.email}\n`;
+  txt += `Approximate delivery address: ${contact.address}\n`;
+  txt += `Desired delivery date & time: ${contact.date} ${contact.time}\n`;
+  txt += `\n== Order (${lines.length} items) ==\n`;
+  lines.forEach(l=>{ txt += `${l.q} x ${l.name}\n`; });
+  if(window.__extrasVal && window.__extrasVal.trim()){
+    txt += `\n== Special Requests ==\n${window.__extrasVal.trim()}\n`;
+  }
+  txt += `\nItems subtotal: ${fmt(itemsTotal)}`;
+  txt += `\nDelivery: ${fmt(fee)}`;
+  if(holiday) txt += `\n${HOLIDAY_LABEL}: ${fmt(holiday)}`;
+  txt += `\nOrder total: ${fmt(orderTotal)}`;
+  txt += `\nPayment method chosen: ${getContactInfo().payType === 'full' ? 'Full payment 100% (online)' : '30% deposit (online) + remainder in cash'}`;
+  txt += `\nTax (${TAX_PCT} on the amount paid online): ${fmt(tax)}`;
+  txt += `\nTO CHARGE NOW (send Stripe link for this amount): ${fmt(dueNow)}`;
+  if(getContactInfo().payType !== 'full'){
+    txt += `\nRemainder in cash on delivery (tax-free): ${fmt(dueLater)}`;
+  }
+  return txt;
+}
+
+function whatsappUrlFor(full, compact){
+  const build = t => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(t)}`;
+  if(build(full).length <= WA_URL_LIMIT) return build(full);
+  if(build(compact).length <= WA_URL_LIMIT) return build(compact);
+  // A very large order (roughly 65 items up): drop item lines from the END of the list
+  // until the URL fits, and say how many were left out. The copy sent just before this
+  // carries every line, so the order itself is already complete on our side — this only
+  // decides how much of it the guest sees in their own WhatsApp.
+  const lines = compact.split('\n');
+  const firstItem = lines.findIndex(l => /^\d+ x /.test(l));
+  if(firstItem === -1) return build(compact);
+  let lastItem = firstItem;
+  while(lastItem + 1 < lines.length && /^\d+ x /.test(lines[lastItem + 1])) lastItem++;
+  const head = lines.slice(0, firstItem);
+  const items = lines.slice(firstItem, lastItem + 1);
+  const tail = lines.slice(lastItem + 1);
+  let keep = items.length;
+  let url = '';
+  do {
+    keep--;
+    const omitted = items.length - keep;
+    url = build([
+      ...head,
+      ...items.slice(0, keep),
+      `… + ${omitted} more items — the complete list went with this request.`,
+      ...tail,
+    ].join('\n'));
+  } while(keep > 1 && url.length > WA_URL_LIMIT);
+  return url;
+}
+
+function submitOrder(channel){
   const lines = getCartLines();
   if(lines.length === 0){
     alert('Please select at least one product before continuing.');
@@ -1367,10 +1435,21 @@ function submitOrder(){
 
   const {dueNow} = computeTotals();
   const body = buildOrderText(contact);
-  const subject = `New Groceries Order — ${contact.name}`;
-  const mailto = `mailto:${BUSINESS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  keepLeadCopy(contact, body);
-  window.location.href = mailto;
+
+  // The copy goes first and always carries the COMPLETE order, whatever we send below.
+  keepLeadCopy(contact, body, channel === 'email' ? 'email' : 'whatsapp');
+
+  if(channel === 'email'){
+    const subject = `New Groceries Order — ${contact.name}`;
+    window.location.href =
+      `mailto:${BUSINESS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    document.getElementById('thanksHow').textContent =
+      'Your email app should be open with the order written out — press Send there to confirm.';
+  } else {
+    window.location.href = whatsappUrlFor(body, buildCompactOrderText(contact));
+    document.getElementById('thanksHow').textContent =
+      'WhatsApp should be open with your order written out — press Send there to confirm.';
+  }
 
   document.getElementById('thanksName').textContent = contact.name;
   document.getElementById('thanksAmount').textContent = fmt(dueNow);
@@ -1378,8 +1457,10 @@ function submitOrder(){
   document.getElementById('thanksModal').classList.add('open');
 }
 
-document.getElementById('submitBtn').onclick = submitOrder;
-document.getElementById('modalSubmitBtn').onclick = submitOrder;
+document.getElementById('submitBtn').onclick = () => submitOrder('whatsapp');
+document.getElementById('modalSubmitBtn').onclick = () => submitOrder('whatsapp');
+document.getElementById('emailInstead').onclick = (e) => { e.preventDefault(); submitOrder('email'); };
+document.getElementById('emailInsteadModal').onclick = (e) => { e.preventDefault(); submitOrder('email'); };
 
 document.getElementById('mobileCartOpen').onclick = ()=> document.getElementById('modalOverlay').classList.add('open');
 document.getElementById('modalCloseBtn').onclick = ()=> document.getElementById('modalOverlay').classList.remove('open');
