@@ -1611,9 +1611,44 @@ document.querySelectorAll('[data-track="shop_now_click"]').forEach(a=>{
   });
 })();
 
+/**
+ * Deep links into a category.
+ * ---------------------------------------------------------------------------
+ * A guest who was just sold a bartender on the menus page does not arrive here
+ * to shop for milk — they arrive to pick bottles. The categories render from JS,
+ * so a plain #anchor scrolls before anything exists; this opens the asked-for
+ * category (or categories) and scrolls to it after the catalog is on the page.
+ *
+ *   #alcohol          one category, by its slugified name
+ *   #wine
+ *   #bar              the bottles: Alcohol + Wine together
+ *
+ * An unknown hash is ignored, so #catalogCol and the gallery links keep working.
+ */
+const CAT_BY_SLUG = {};
+catOrder.forEach((cat) => {
+  CAT_BY_SLUG[cat.toLowerCase().replace(/[^a-z0-9]+/g, '-')] = [cat];
+});
+CAT_BY_SLUG['bar'] = catOrder.filter((c) => c === 'Alcohol' || c === 'Wine');
+
+function openFromHash(){
+  const slug = (location.hash || '').replace(/^#/, '').toLowerCase();
+  const cats = CAT_BY_SLUG[slug];
+  if(!cats || cats.length === 0) return null;
+  cats.forEach((c)=> openCats.add(c));
+  return cats[0];
+}
+
 // init
+const linkedCat = openFromHash();
 renderCatalog();
 renderCart();
+if(linkedCat){
+  const header = [...document.querySelectorAll('#catalogCol .cat-name')]
+    .find((n)=> n.textContent === linkedCat);
+  if(header) header.closest('.cat-block').scrollIntoView({behavior:'smooth', block:'start'});
+  if(window.ctbTrack) window.ctbTrack('catalog_deep_link', {category: linkedCat});
+}
 </script>
 
 </body>
